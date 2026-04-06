@@ -1,0 +1,373 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  onSnapshot, 
+  serverTimestamp,
+  query,
+  doc
+} from 'firebase/firestore';
+import { Star, MessageSquare, Heart, X, Play, Bell, ExternalLink, Search, Mail, Instagram, Send, Info } from 'lucide-react';
+
+// Firebase Configuration
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'omar-author-app';
+
+const ALL_STORIES = [
+    { id: 1, title: "مطار الجن", link: "https://youtu.be/8sNqFYkKI5Y", hashtag: "رعب_المطارات", summary: "أحداث غامضة في مطار مهجور، حيث تتعطل الأنظمة وتبدأ ظلال غير مفسرة في الظهور للمسافرين العالقين.", isNew: false },
+    { id: 2, title: "موظف تحت رحمة الجن", link: "https://youtu.be/H4m6hgJlufI", hashtag: "رعب_نفسي", summary: "موظف أمن يجد نفسه وحيداً في مبنى مسكون، ليكتشف أن الشركة تخفي سراً دموياً خلف مكاتبها الفاخرة.", isNew: false },
+    { id: 3, title: "مطاردة ساحر", link: "https://youtu.be/k6ComUyTzJI", hashtag: "غموض_وسحر", summary: "مواجهة شرسة بين فريق تحقيق وساحر محترف يستخدم قوى الظلام للتخفي وتضليل العدالة.", isNew: false },
+    { id: 4, title: "مقبرة الجن", link: "https://youtu.be/wi4Nzdivv48", hashtag: "ماورائيات", summary: "عندما يقود الفضول مجموعة من الشباب لزيارة مقبرة نائية، يكتشفون أن هناك أبواباً لا ينبغي فتحها أبداً.", isNew: false },
+    { id: 5, title: "شقة الجن (الجزء الجديد)", link: "https://youtu.be/0n9hMIf5bBQ", hashtag: "رعب_أماكن", summary: "تطورات مرعبة في الشقة المسكونة، حيث لم تعد الكيانات تكتفي بمجرد الأصوات، بل بدأت بالمواجهة المباشرة.", isNew: true },
+    { id: 6, title: "الجن الصاحب", link: "https://youtu.be/_XUmIKEdFRU", hashtag: "قرين", summary: "علاقة مريبة بين إنسان وكيان خفي تبدأ بصداقة وتنتهي بسيطرة دموية تهدد حياة كل من حولهم.", isNew: true },
+    { id: 7, title: "جبل الرعب", link: "https://youtu.be/FYphoOkjynA", hashtag: "إثارة_رعب", summary: "رحلة استكشافية لجبل غامض تنتهي بكارثة، حيث يواجه المستكشفون مخلوقات لم تذكرها كتب التاريخ.", isNew: false },
+    { id: 8, title: "تاجر العيون 1", link: "https://www.youtube.com/watch?v=0Bn97MWgUqo", hashtag: "رعب_نفسي", summary: "قصة مرعبة عن تاجر غامض يشتري ويبيع العيون البشرية في سوق سوداء خفية في أزقة المدينة المظلمة.", isNew: false },
+    { id: 9, title: "أسرار الحي", link: "https://www.youtube.com/watch?v=qUPmvzD0cD8", hashtag: "غموض", summary: "حي هادئ يخفي خلف جدرانه أسراراً دموية وحوادث اختفاء غامضة تبحث عن من يحل لغزها.", isNew: false },
+    { id: 10, title: "عقول مدبرة", link: "https://www.youtube.com/watch?v=ibFSE0G6U6o", hashtag: "تحقيق_بوليسي", summary: "مواجهة بين محقق ذكي وعقل إجرامي يخطط لجرائم مثالية لا تترك أي أثر خلفها.", isNew: false },
+    { id: 11, title: "قضية الجن", link: "https://www.youtube.com/watch?v=-qaBQ-Sf2gg", hashtag: "رعب_شياطين", summary: "تحقيق بوليسي في جريمة غامضة يبدو أن الجاني فيها ليس من بني البشر، بل من عالم الجن.", isNew: false },
+    { id: 12, title: "عائلة الصعيدي", link: "https://www.youtube.com/watch?v=Lxw025KjYOc", hashtag: "قصص_عربية", summary: "تراث صعيدي ممزوج بالرعب، حيث تطارد لعنة قديمة أفراد عائلة عريقة بسبب سر مدفون.", isNew: false }
+];
+
+export default function App() {
+    const [user, setUser] = useState(null);
+    const [reviews, setReviews] = useState([]);
+    const [rating, setRating] = useState(0);
+    const [comment, setComment] = useState("");
+    const [visibleCount, setVisibleCount] = useState(6);
+    const [searchTerm, setSearchTerm] = useState("");
+    const [selectedStory, setSelectedStory] = useState(null);
+    const [showContactModal, setShowContactModal] = useState(false);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [notifications, setNotifications] = useState([]);
+    const [showNotifPanel, setShowNotifPanel] = useState(false);
+
+    // RULE 3: Auth Before Queries
+    useEffect(() => {
+        const initAuth = async () => {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (err) {
+                console.error("Auth error:", err);
+            }
+        };
+        initAuth();
+        const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+            setUser(currentUser);
+        });
+        return () => unsubscribe();
+    }, []);
+
+    // Check for new stories for notification
+    useEffect(() => {
+        const newStories = ALL_STORIES.filter(s => s.isNew);
+        if (newStories.length > 0) {
+            setNotifications(newStories.map(s => ({
+                id: s.id,
+                msg: `قصة جديدة أضيفت: ${s.title}`,
+                time: "الآن"
+            })));
+        }
+    }, []);
+
+    // RULE 1 & 2: Fetching data
+    useEffect(() => {
+        if (!user) return;
+        const reviewsRef = collection(db, 'artifacts', appId, 'public', 'data', 'reviews');
+        const unsubscribe = onSnapshot(reviewsRef, (snapshot) => {
+            const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            const sortedData = data.sort((a, b) => {
+                const dateA = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+                const dateB = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+                return dateB - dateA;
+            });
+            setReviews(sortedData);
+        }, (err) => console.error("Firestore error:", err));
+        return () => unsubscribe();
+    }, [user]);
+
+    const handleReviewSubmit = async (e) => {
+        e.preventDefault();
+        if (!user || rating === 0 || !comment.trim()) return;
+        setIsSubmitting(true);
+        try {
+            const reviewsRef = collection(db, 'artifacts', appId, 'public', 'data', 'reviews');
+            await addDoc(reviewsRef, {
+                userId: user.uid,
+                rating,
+                comment: comment.trim(),
+                createdAt: serverTimestamp()
+            });
+            setRating(0);
+            setComment("");
+        } catch (err) {
+            console.error("Submit error:", err);
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const getYoutubeId = (url) => {
+        if (url.includes('youtu.be/')) return url.split('youtu.be/')[1].split('?')[0];
+        try { return new URL(url).searchParams.get('v'); } catch (e) { return ""; }
+    };
+
+    const filteredStories = ALL_STORIES.filter(s => 
+        s.title.toLowerCase().includes(searchTerm.toLowerCase()) || 
+        s.hashtag.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+
+    return (
+        <div className="min-h-screen bg-[#040814] text-[#e2e8f0] font-['Cairo'] dir-rtl text-right overflow-x-hidden">
+            {/* Header / Nav */}
+            <nav className="fixed top-0 w-full z-[80] bg-[#040814]/80 backdrop-blur-md border-b border-white/5 py-4 px-6 flex justify-between items-center">
+                <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-full bg-[#4169E1] flex items-center justify-center">
+                        <Play size={16} className="text-white fill-current" />
+                    </div>
+                    <span className="font-black text-white tracking-tighter">عمر عبدالرحمن</span>
+                </div>
+                
+                <div className="relative">
+                    <button 
+                        onClick={() => setShowNotifPanel(!showNotifPanel)}
+                        className="p-2 hover:bg-white/5 rounded-full transition-colors relative"
+                    >
+                        <Bell size={24} className={notifications.length > 0 ? "text-[#5B85FF]" : "text-gray-400"} />
+                        {notifications.length > 0 && (
+                            <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border border-[#040814]"></span>
+                        )}
+                    </button>
+
+                    {showNotifPanel && (
+                        <div className="absolute left-0 mt-4 w-72 bg-[#0d1932] border border-white/10 rounded-2xl shadow-2xl overflow-hidden animate-fade">
+                            <div className="p-4 border-b border-white/5 font-bold text-sm">الإشعارات</div>
+                            <div className="max-h-64 overflow-y-auto">
+                                {notifications.length > 0 ? notifications.map(n => (
+                                    <div key={n.id} className="p-4 border-b border-white/5 hover:bg-white/5 transition-colors cursor-default">
+                                        <p className="text-xs text-white">{n.msg}</p>
+                                        <span className="text-[10px] text-blue-400 mt-1 block">{n.time}</span>
+                                    </div>
+                                )) : (
+                                    <div className="p-8 text-center text-gray-500 text-xs italic">لا توجد إشعارات جديدة</div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </nav>
+
+            {/* Hero Section */}
+            <header className="relative h-[70vh] flex items-center justify-center text-center border-b-2 border-[#4169E1] overflow-hidden pt-16">
+                <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1505672678657-cc7037095e60?q=80&w=2000')] bg-cover bg-center opacity-20 scale-105"></div>
+                <div className="absolute inset-0 bg-gradient-to-t from-[#040814] to-transparent opacity-80"></div>
+                <div className="relative z-10 px-4 flex flex-col items-center">
+                    <div className="w-16 h-16 mb-4 rounded-full border-2 border-[#4169E1] flex items-center justify-center bg-[#0d1932] shadow-xl">
+                        <Play className="text-[#5B85FF] fill-current" size={32} />
+                    </div>
+                    <h1 className="text-4xl md:text-6xl font-black text-white mb-2">عمر بن <span className="text-[#5B85FF]">عبدالرحمن</span></h1>
+                    <p className="text-lg text-gray-300 font-light max-w-xl mx-auto">روائي متخصص في سرد قصص الرعب والتحقيقات البوليسية</p>
+                </div>
+            </header>
+
+            {/* Search Bar */}
+            <div className="max-w-7xl mx-auto px-6 -mt-8 relative z-20">
+                <div className="relative max-w-md mx-auto">
+                    <input 
+                        type="text" 
+                        placeholder="ابحث عن قصة..." 
+                        className="w-full bg-[#0d1932] border border-white/10 rounded-full py-4 px-12 text-white focus:outline-none focus:border-[#4169E1] transition-all shadow-2xl"
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                    />
+                    <Search className="absolute right-4 top-4 text-gray-400" size={20} />
+                </div>
+            </div>
+
+            {/* Library Section */}
+            <section className="py-20 px-6 max-w-7xl mx-auto">
+                <div className="text-center mb-12">
+                    <h2 className="text-3xl font-black text-white mb-2">مكتبة الأعمال <span className="text-[#5B85FF]">القصصية</span></h2>
+                    <div className="h-1 w-20 bg-[#4169E1] mx-auto rounded-full"></div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
+                    {filteredStories.slice(0, visibleCount).map((story) => (
+                        <div 
+                            key={story.id} 
+                            onClick={() => setSelectedStory(story)}
+                            className="bg-[#0d1932]/60 backdrop-blur-md rounded-2xl border border-white/5 overflow-hidden cursor-pointer hover:border-[#4169E1] transition-all hover:-translate-y-2 group relative"
+                        >
+                            {story.isNew && (
+                                <div className="absolute top-4 right-4 z-10 bg-red-600 text-white text-[10px] font-bold px-2 py-1 rounded-md animate-pulse">
+                                    جديد
+                                </div>
+                            )}
+                            <div className="relative aspect-video">
+                                <img src={`https://img.youtube.com/vi/${getYoutubeId(story.link)}/hqdefault.jpg`} className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#0d1932] to-transparent"></div>
+                                <span className="absolute bottom-2 right-2 bg-black/40 text-[10px] px-2 py-1 rounded-md font-bold border border-white/10">#{story.hashtag}</span>
+                            </div>
+                            <div className="p-6">
+                                <h3 className="text-xl font-bold mb-2 group-hover:text-[#5B85FF] transition-colors">{story.title}</h3>
+                                <p className="text-sm text-gray-400 line-clamp-2 leading-relaxed">{story.summary}</p>
+                                <div className="mt-4 flex items-center justify-between text-[#5B85FF] font-bold text-xs uppercase tracking-wider">
+                                    <span>مشاهدة القصة</span>
+                                    <ExternalLink size={14} />
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+
+                {visibleCount < filteredStories.length && (
+                    <div className="text-center mt-12">
+                        <button 
+                            onClick={() => setVisibleCount(prev => prev + 6)}
+                            className="bg-white/5 border border-white/10 hover:bg-[#4169E1] hover:border-[#4169E1] px-12 py-3 rounded-full font-bold transition-all"
+                        >
+                            عرض المزيد من القصص
+                        </button>
+                    </div>
+                )}
+            </section>
+
+            {/* Ratings Section */}
+            <section className="py-20 px-6 bg-[#0d1932]/20 border-y border-white/5">
+                <div className="max-w-4xl mx-auto">
+                    <div className="text-center mb-10">
+                        <h2 className="text-3xl font-black text-white mb-2">رأيك <span className="text-[#5B85FF]">يهمنا</span></h2>
+                        <p className="text-gray-400">شاركنا تجربتك مع قصص عمر بن عبدالرحمن</p>
+                    </div>
+
+                    <form onSubmit={handleReviewSubmit} className="bg-[#0d1932]/60 p-8 rounded-3xl border border-white/5 mb-12 shadow-xl">
+                        <div className="flex flex-col items-center mb-6">
+                            <span className="text-sm text-gray-400 mb-2">قيم تجربتك</span>
+                            <div className="flex gap-2">
+                                {[1, 2, 3, 4, 5].map((num) => (
+                                    <Star 
+                                        key={num} 
+                                        size={32} 
+                                        className={`cursor-pointer transition-all ${rating >= num ? 'text-yellow-400 fill-current scale-110' : 'text-gray-600'}`}
+                                        onClick={() => setRating(num)}
+                                    />
+                                ))}
+                            </div>
+                        </div>
+                        <textarea 
+                            value={comment}
+                            onChange={(e) => setComment(e.target.value)}
+                            placeholder="اكتب رأيك هنا بكل صراحة..."
+                            className="w-full bg-[#040814] border border-white/10 rounded-2xl p-4 text-white focus:outline-none focus:border-[#4169E1] h-32 mb-4 resize-none"
+                        ></textarea>
+                        <button 
+                            disabled={isSubmitting || !user}
+                            className="w-full bg-[#4169E1] hover:bg-[#2a52be] disabled:opacity-50 text-white font-bold py-4 rounded-2xl transition-all shadow-lg flex items-center justify-center gap-2"
+                        >
+                            {isSubmitting ? 'جاري الإرسال...' : (
+                                <>
+                                    نشر التقييم
+                                    <Send size={18} />
+                                </>
+                            )}
+                        </button>
+                    </form>
+
+                    <div className="space-y-6">
+                        {reviews.length > 0 ? reviews.map((rev) => (
+                            <div key={rev.id} className="bg-white/5 p-6 rounded-2xl border border-white/5">
+                                <div className="flex justify-between items-start mb-4">
+                                    <div className="flex gap-1">
+                                        {[...Array(5)].map((_, i) => (
+                                            <Star key={i} size={14} className={i < rev.rating ? 'text-yellow-400 fill-current' : 'text-gray-700'} />
+                                        ))}
+                                    </div>
+                                    <span className="text-[10px] text-gray-500">
+                                        {rev.createdAt?.seconds ? new Date(rev.createdAt.seconds * 1000).toLocaleDateString('ar-EG') : 'الآن'}
+                                    </span>
+                                </div>
+                                <p className="text-gray-300 text-sm leading-relaxed">{rev.comment}</p>
+                                <div className="mt-3 text-[10px] text-[#4169E1] font-bold uppercase">مستمع موثق</div>
+                            </div>
+                        )) : (
+                            <p className="text-center text-gray-600 italic">لا توجد تقييمات بعد، كن أول من يقيّم!</p>
+                        )}
+                    </div>
+                </div>
+            </section>
+
+            {/* Story Modal */}
+            {selectedStory && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center px-4 bg-black/90 backdrop-blur-md">
+                    <div className="bg-[#0d1932] border border-[#4169E1]/30 rounded-3xl max-w-2xl w-full overflow-hidden shadow-[0_0_100px_rgba(65,105,225,0.3)] animate-fade">
+                        <div className="relative aspect-video">
+                            <img src={`https://img.youtube.com/vi/${getYoutubeId(selectedStory.link)}/maxresdefault.jpg`} className="w-full h-full object-cover" />
+                            <button onClick={() => setSelectedStory(null)} className="absolute top-4 left-4 bg-black/50 p-2 rounded-full hover:bg-red-600 transition-colors">
+                                <X size={20} />
+                            </button>
+                        </div>
+                        <div className="p-8 text-center">
+                            <div className="inline-block bg-blue-900/30 text-[#5B85FF] border border-blue-500/20 px-4 py-1 rounded-full text-xs font-bold mb-4 flex items-center gap-2 mx-auto w-fit">
+                                <Info size={14} /> حصن نفسك قبل الاستماع
+                            </div>
+                            <h3 className="text-2xl font-black text-white mb-4">ذكر الله تعالى والمعوذات</h3>
+                            <div className="text-gray-300 text-sm leading-relaxed mb-6 bg-white/5 p-4 rounded-2xl border border-white/5 italic">
+                                "بسم الله الذي لا يضر مع اسمه شيء في الأرض ولا في السماء وهو السميع العليم" <br />
+                                <span className="text-blue-400 text-xs mt-2 block not-italic">يُنصح بقراءة المعوذات وآية الكرسي قبل الدخول في عوالم القصة.</span>
+                            </div>
+                            <div className="space-y-4 mb-8">
+                                <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
+                                    <Heart className="text-red-500 fill-current" size={16} />
+                                    إذا أعجبتك القصة لا تنسى دعم الراوي باللايك والاشتراك وكتابة رأيك في التعليقات.
+                                </p>
+                            </div>
+                            <a 
+                                href={selectedStory.link} 
+                                target="_blank" 
+                                className="inline-flex items-center gap-3 bg-[#4169E1] hover:bg-[#2a52be] text-white px-10 py-4 rounded-2xl font-bold text-lg transition-all shadow-xl w-full justify-center"
+                            >
+                                <Play size={20} fill="currentColor" />
+                                استمع للقصة الآن على يوتيوب
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Footer */}
+            <footer className="py-12 text-center border-t border-white/5">
+                <div className="flex justify-center gap-6 mb-8">
+                    <button onClick={() => setShowContactModal(true)} className="text-gray-500 hover:text-[#5B85FF] transition-colors"><Mail size={24} /></button>
+                    <a href="https://www.instagram.com/59yydi/" target="_blank" className="text-gray-500 hover:text-pink-500 transition-colors"><Instagram size={24} /></a>
+                </div>
+                <p className="text-gray-600 text-xs tracking-widest uppercase">جميع الحقوق محفوظة &copy; 2026 عمر بن عبدالرحمن</p>
+            </footer>
+
+            {/* Quick Contact Modal */}
+            {showContactModal && (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center px-4 bg-black/90 backdrop-blur-sm">
+                    <div className="bg-[#0d1932] border border-blue-500/30 rounded-3xl max-w-sm w-full p-8 text-center animate-fade">
+                        <h3 className="text-xl font-bold text-white mb-6">تواصل مع الراوي</h3>
+                        <div className="space-y-4">
+                            <a href="mailto:authoralhatimy@gmail.com" target="_blank" className="flex items-center justify-center gap-2 bg-[#4169E1] text-white p-4 rounded-2xl font-bold w-full">
+                                <Mail size={18} /> البريد الإلكتروني
+                            </a>
+                            <a href="https://www.instagram.com/59yydi/" target="_blank" className="flex items-center justify-center gap-2 bg-gradient-to-tr from-purple-600 to-pink-500 text-white p-4 rounded-2xl font-bold w-full">
+                                <Instagram size={18} /> انستقرام
+                            </a>
+                        </div>
+                        <button onClick={() => setShowContactModal(false)} className="mt-6 text-gray-500 hover:text-white text-sm underline">إغلاق</button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
